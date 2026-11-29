@@ -288,6 +288,117 @@ Se o problema continuar, abra uma [issue](https://github.com/Azinth/PontoGrava/i
 informando a versão do macOS, o modelo do Mac e a mensagem exibida pelo app. Não
 anexe gravações, transcrições ou tokens.
 
+## Servidor MCP
+
+O diretório `mcp-server/` traz um servidor [MCP](https://modelcontextprotocol.io)
+local (Node 22, transporte stdio) para que um assistente de IA consulte suas
+reuniões. Ele não abre porta de rede e roda com as permissões do seu usuário.
+
+1. No app, abra **Ajustes → MCP** e clique em **Gerar chave**. O servidor já vem dentro
+   do `.app` (rodando do código-fonte, instale antes com `npm ci --prefix mcp-server`).
+2. Marque se quer as ferramentas de escrita e use **Copiar comando do Claude Code**
+   (ou **Copiar JSON** para o `.mcp.json`, ou **Copiar prompt para o agente** para
+   configurar pelo chat). O caminho do servidor é preenchido sozinho. O comando já
+   leva a chave:
+
+```bash
+claude mcp add pontograva -e PONTOGRAVA_MCP_KEY='pgmcp_…' -- node /caminho/para/mcp-server/src/index.js
+```
+
+Sem chave válida o servidor não sobe e, se a chave for revogada ou trocada no app,
+recusa a próxima chamada mesmo com o cliente aberto. A chave fica no Chaves do macOS;
+o app grava em `~/Library/Application Support/PontoGrava/mcp-key.json` só o SHA-256
+dela (arquivo `600`).
+
+### Agentes em outra máquina (HTTPS)
+
+Para um agente que não roda neste Mac, use **Ajustes → MCP → Acesso remoto (HTTPS)**. Há dois
+modos:
+
+- **Túnel público (Cloudflare)**, padrão: funciona de qualquer rede, sem VPN e sem abrir porta
+  no roteador. Requer `brew install cloudflared`. O app sobe o servidor só em `127.0.0.1`
+  (HTTP) e um túnel rápido de saída (`cloudflared tunnel --url`), que dá uma URL
+  `https://….trycloudflare.com` com certificado válido (o agente não instala certificado). A
+  URL muda a cada vez que o servidor é ligado. A Cloudflare termina o HTTPS, então o conteúdo
+  lido pelo agente passa pela infraestrutura dela; a URL é pública, mas só responde com a
+  chave e limita tentativas por IP real (`CF-Connecting-IP`, aceito só nesse modo).
+- **Rede local ou VPN**: HTTPS direto com certificado autoassinado, descrito abaixo.
+
+No modo rede:
+
+1. Gere a chave, escolha a porta (padrão 8443) e o endereço (nome `.local` ou IP) e clique
+   em **Ligar servidor**. O servidor só roda enquanto o PontoGrava estiver aberto, nunca
+   liga sozinho e é encerrado junto com o app.
+2. Copie o **comando**, o **JSON** ou o **prompt para o agente remoto**. O prompt traz a URL,
+   a chave, o certificado (público) e as instruções para o agente confiar nele sem desligar
+   a verificação TLS (`NODE_EXTRA_CA_CERTS`) e conferir o SHA-256 exibido na aba.
+
+O servidor usa um certificado autoassinado gerado no app (`openssl` do macOS), guardado em
+`~/Library/Application Support/PontoGrava/mcp-tls/` (chave privada `600`). Se os endereços
+do Mac mudarem, a aba avisa e é preciso **Regenerar certificado** e reconfigurar os clientes.
+
+Segurança do acesso remoto:
+
+- **Somente leitura**: as ferramentas de escrita nunca existem no HTTP, mesmo com
+  `PONTOGRAVA_MCP_WRITE=1`.
+- **Chave em toda requisição** (`Authorization: Bearer`), conferida contra o hash a cada
+  chamada: revogar ou gerar nova chave bloqueia na hora. Após 10 falhas em um minuto o IP
+  leva `429`.
+- **TLS 1.2+**. Sem certificado o servidor só aceita escutar em `127.0.0.1`.
+- Qualquer requisição com `Origin` é recusada (proteção contra DNS rebinding, como pede a
+  spec MCP); corpo limitado a 1 MB, timeouts e no máximo 64 conexões.
+- O servidor escuta em todas as interfaces: use em rede de confiança ou por VPN (por
+  exemplo Tailscale) e **nunca** com redirecionamento de porta para a internet. O macOS
+  pode perguntar se o `node` aceita conexões de entrada.
+- O prompt e os botões de copiar contêm a chave: cole só em lugares de confiança. A
+  área de transferência é limpa após 60 segundos.
+
+Compatibilidade: clientes baseados em Node ou OpenSSL 3 (Claude Code, Python etc.) conectam
+normalmente. O `curl` e o `openssl s_client` nativos do macOS (LibreSSL 3.3) falham no
+handshake TLS 1.3 com este servidor ("decode error"); para testá-los, use `--tlsv1.2`.
+
+Rodando sem o app: `PONTOGRAVA_TLS_CERT`, `PONTOGRAVA_TLS_KEY`, `PONTOGRAVA_MCP_HOST` e
+`PONTOGRAVA_MCP_PORT` configuram `node mcp-server/src/http.js` (por exemplo com um
+certificado de `tailscale cert`, que dispensa a confiança manual).
+
+**Ferramentas de leitura** (sempre ativas): `list_meetings`, `get_meeting`,
+`read_transcript`, `read_summary`, `search_meetings`, `list_weekly_reports`,
+`read_weekly_report`. Transcrições e resumos também são expostos como resources
+(`pontograva://meeting/{id}/transcript`, `.../summary`, `pontograva://reports/{name}`).
+
+**Ferramentas de escrita** (`rename_meeting`, `trash_meeting`) só existem com
+`PONTOGRAVA_MCP_WRITE=1` no `env`. Ambas simulam por padrão (`dry_run`), o
+`trash_meeting` exige `confirm=true` e move para a Lixeira, e as duas se recusam
+a rodar com o app aberto, porque ele regrava o `historico.json` e sobrescreveria
+a alteração. O servidor guarda uma cópia do histórico em
+`historico.json.mcp-backup` antes da primeira escrita.
+
+| Variável | Padrão |
+| --- | --- |
+| `PONTOGRAVA_ROOT` | `~/Documents/PontoGrava` |
+| `PONTOGRAVA_HISTORY` | `~/Library/Application Support/PontoGrava/historico.json` |
+| `PONTOGRAVA_MCP_KEY` | chave gerada em Ajustes → MCP (obrigatória) |
+| `PONTOGRAVA_MCP_WRITE` | desligado (`1` liga as ferramentas de escrita) |
+
+**Modelo de segurança**
+
+- A chave é de 256 bits, comparada em tempo constante com o hash. Ela impede que
+  um cliente sem configuração leia as reuniões e permite revogar, mas não
+  protege contra outro processo do mesmo usuário que consiga ler o Chaves.
+- O cliente informa só o nome da reunião, nunca um caminho. O servidor recusa
+  `..`, separadores e symlinks que saiam da pasta de reuniões.
+- Só lê `transcricao.txt`, `resumo.md`, `reports-semanais/*.txt` e o nome de
+  exibição dos participantes do manifesto do Discord. Nunca devolve áudio,
+  trilhas, IDs de usuário/servidor do Discord, chaves do Keychain ou o
+  `historico.json` bruto.
+- Transcrições são fala não confiável: voltam dentro de um envelope marcado como
+  dado, e o servidor nunca age a partir do conteúdo. Mantenha as ferramentas de
+  escrita fora da lista de permissões automáticas do seu cliente.
+- Cada resposta tem teto de tamanho e as buscas têm limite de tempo.
+- Logs vão só para stderr, sem conteúdo de reuniões.
+
+Teste: `npm test --prefix mcp-server`.
+
 ## Desenvolvimento
 
 Para compilar o projeto são necessários Swift 6, Xcode 26 ou mais recente,
