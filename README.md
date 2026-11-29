@@ -315,20 +315,24 @@ dela (arquivo `600`).
 Para um agente que não roda neste Mac, use **Ajustes → MCP → Acesso remoto (HTTPS)**. Há dois
 modos:
 
-- **Túnel público (Cloudflare)**, padrão: funciona de qualquer rede, sem VPN e sem abrir porta
-  no roteador. Requer `brew install cloudflared`. O app sobe o servidor só em `127.0.0.1`
-  (HTTP) e um túnel rápido de saída (`cloudflared tunnel --url`), que dá uma URL
-  `https://….trycloudflare.com` com certificado válido (o agente não instala certificado). A
-  URL muda a cada vez que o servidor é ligado. A Cloudflare termina o HTTPS, então o conteúdo
-  lido pelo agente passa pela infraestrutura dela; a URL é pública, mas só responde com a
-  chave e limita tentativas por IP real (`CF-Connecting-IP`, aceito só nesse modo).
+- **Túnel público (ngrok)**, padrão: funciona de qualquer rede, sem VPN e sem abrir porta no
+  roteador, e a URL **não muda**, então o agente é configurado uma vez. Requer
+  `brew install --cask ngrok` e uma conta grátis do ngrok: cole o **authtoken** (guardado no
+  Chaves do macOS e passado ao ngrok só por variável de ambiente) e o **domínio grátis** da conta
+  (ex.: `nome.ngrok-free.app`). O app sobe o servidor só em `127.0.0.1` (HTTP) e o ngrok nesse
+  domínio, com certificado válido (o agente não instala certificado) e sem o painel local de
+  inspeção. O ngrok termina o HTTPS, então o conteúdo lido pelo agente passa pela
+  infraestrutura dele, e o plano grátis tem limite de tráfego. A URL é pública, mas só responde
+  com a chave e limita tentativas pelo IP real (último item de `X-Forwarded-For`, aceito só nesse
+  modo).
 - **Rede local ou VPN**: HTTPS direto com certificado autoassinado, descrito abaixo.
 
 No modo rede:
 
 1. Gere a chave, escolha a porta (padrão 8443) e o endereço (nome `.local` ou IP) e clique
-   em **Ligar servidor**. O servidor só roda enquanto o PontoGrava estiver aberto, nunca
-   liga sozinho e é encerrado junto com o app.
+   em **Ligar servidor**. O servidor só roda enquanto o PontoGrava estiver aberto e é
+   encerrado junto com o app. Se estava ligado quando o app foi fechado, liga sozinho na
+   próxima abertura (nos dois modos); **Desligar** desfaz isso.
 2. Copie o **comando**, o **JSON** ou o **prompt para o agente remoto**. O prompt traz a URL,
    a chave, o certificado (público) e as instruções para o agente confiar nele sem desligar
    a verificação TLS (`NODE_EXTRA_CA_CERTS`) e conferir o SHA-256 exibido na aba.
