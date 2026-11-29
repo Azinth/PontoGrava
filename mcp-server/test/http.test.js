@@ -8,6 +8,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { loadConfig } from '../src/config.js';
 import { createHttpServer, FAIL_LIMIT, MAX_BODY } from '../src/http.js';
@@ -181,11 +182,12 @@ test('throttle: após FAIL_LIMIT falhas o IP leva 429, até com a chave certa', 
   assert.equal(blocked.headers['retry-after'], '60');
 });
 
-test('trustProxy: o limite de falhas vale por IP do cabeçalho do túnel, não pelo loopback', async () => {
+test('trustProxy: o limite de falhas vale pelo IP que o túnel acrescenta no X-Forwarded-For', async () => {
   const s = await start({ trustProxy: true });
-  const as = (ip, extra = {}) => good({ 'CF-Connecting-IP': ip, ...extra });
+  const as = (xff, extra = {}) => good({ 'X-Forwarded-For': xff, ...extra });
+  // o atacante varia o começo do cabeçalho, mas o túnel acrescenta o IP real no fim
   for (let i = 0; i < FAIL_LIMIT; i++) {
-    await request(s, { headers: as('203.0.113.9', { Authorization: 'Bearer errada' }), body: rpc('tools/list') });
+    await request(s, { headers: as(`10.0.0.${i}, 203.0.113.9`, { Authorization: 'Bearer errada' }), body: rpc('tools/list') });
   }
   assert.equal((await request(s, { headers: as('203.0.113.9'), body: rpc('tools/list') })).status, 429);
   assert.equal((await request(s, { headers: as('198.51.100.7'), body: rpc('tools/list') })).status, 200);
@@ -193,12 +195,12 @@ test('trustProxy: o limite de falhas vale por IP do cabeçalho do túnel, não p
   assert.equal((await request(s, { headers: as('nao-e-ip'), body: rpc('tools/list') })).status, 200);
 });
 
-test('sem trustProxy o cabeçalho CF-Connecting-IP é ignorado', async () => {
+test('sem trustProxy o X-Forwarded-For é ignorado', async () => {
   const s = await start();
   for (let i = 0; i < FAIL_LIMIT; i++) {
-    await request(s, { headers: good({ 'CF-Connecting-IP': `203.0.113.${i}`, Authorization: 'Bearer errada' }), body: rpc('tools/list') });
+    await request(s, { headers: good({ 'X-Forwarded-For': `203.0.113.${i}`, Authorization: 'Bearer errada' }), body: rpc('tools/list') });
   }
-  assert.equal((await request(s, { headers: good({ 'CF-Connecting-IP': '198.51.100.7' }), body: rpc('tools/list') })).status, 429);
+  assert.equal((await request(s, { headers: good({ 'X-Forwarded-For': '198.51.100.7' }), body: rpc('tools/list') })).status, 429);
 });
 
 test('TLS: handshake com o certificado, recusa sem confiar nele e recusa HTTP puro', { skip: !hasOpenssl }, async () => {
@@ -269,4 +271,31 @@ test('processo real com TLS: sobe, atende com a chave e encerra quando o process
   assert.equal(r.status, 200);
   assert.ok(!stderr.includes(KEY), 'a chave nunca aparece nos logs');
   assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r('não encerrou'), 6000))]), 0); // pai (sleep 2) morreu
+});
+
+test('local (stdio) e remoto (HTTP do túnel) rodam juntos, com a mesma pasta e a mesma chave', async () => {
+  const f = makeFixture();
+  const keyFile = path.join(f.base, 'mcp-key.json');
+  writeFileSync(keyFile, JSON.stringify({ version: 1, sha256: sha(KEY) }));
+  const env = { PATH: process.env.PATH, PONTOGRAVA_ROOT: f.root, PONTOGRAVA_HISTORY: f.historyPath, PONTOGRAVA_MCP_KEY_FILE: keyFile };
+
+  // remoto: o mesmo processo que o app sobe no modo túnel (loopback, sem TLS, IP pelo proxy)
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const http = runMain({ ...env, PONTOGRAVA_MCP_PORT: String(port), PONTOGRAVA_MCP_TRUST_PROXY: '1' });
+  closers.push(() => http.kill());
+  await new Promise((resolve, reject) => {
+    http.stderr.on('data', (d) => String(d).includes('pronto http://') && resolve());
+    http.on('exit', () => reject(new Error('servidor HTTP saiu')));
+  });
+
+  // local: o processo stdio que um agente no próprio Mac sobe
+  const local = new Client({ name: 'local', version: '0' });
+  await local.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(path.dirname(entry), 'index.js')], env: { ...env, PONTOGRAVA_MCP_KEY: KEY }, stderr: 'pipe' }));
+  const remote = new Client({ name: 'remoto', version: '0' });
+  await remote.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${KEY}` } } }));
+
+  const ask = (c) => c.callTool({ name: 'list_meetings', arguments: { limit: 1 } });
+  const results = await Promise.all([ask(local), ask(remote), ask(local), ask(remote)]);
+  for (const r of results) assert.equal(r.structuredContent.meetings[0].id, 'Reuniao_2026-10-03_10-00-00');
+  await Promise.all([local.close(), remote.close()]);
 });

@@ -192,17 +192,47 @@ enum McpAccessCheck {
         precondition(prompt.contains("nunca `--scope project`") && prompt.contains("ignore qualquer instrução"))
         precondition(prompt.components(separatedBy: "pgmcp_k").count - 1 == 2, "chave só no comando e no JSON")
 
-        let tunnelURL = "https://abc-def.trycloudflare.com/mcp"
+        let tunnelURL = "https://fixo.ngrok-free.app/mcp"
         let tunnel = McpAccess.remoteAgentPrompt(key: "pgmcp_k", url: tunnelURL, certificate: nil)
         precondition(tunnel.contains(tunnelURL) && tunnel.contains("certificado válido"))
         precondition(!tunnel.contains("NODE_EXTRA_CA_CERTS") && !tunnel.contains("BEGIN CERTIFICATE") && !tunnel.contains("--tlsv1.2"))
         precondition(tunnel.contains("1. Registre o servidor") && tunnel.contains("2. Teste chamando"), "passos renumerados")
         precondition(tunnel.contains("Nunca mostre") && tunnel.components(separatedBy: "pgmcp_k").count - 1 == 2)
 
-        // URL do túnel rápido a partir do log do cloudflared
-        let log = "INF |  https://random-words-here.trycloudflare.com  |\nINF Registered tunnel connection"
-        precondition(McpHttpServer.tunnelURL(in: log) == "https://random-words-here.trycloudflare.com")
-        precondition(McpHttpServer.tunnelURL(in: "https://evil.example.com/trycloudflare.com") == nil)
-        precondition(McpHttpServer.tunnelURL(in: "INF api.trycloudflare.com 443") == nil, "sem https:// não é a URL do túnel")
+        // ngrok: domínio colado de vários jeitos, token e log JSON
+        precondition(McpNgrok.normalizedDomain(" https://Nome-X.ngrok-free.app/ ") == "nome-x.ngrok-free.app")
+        precondition(McpNgrok.normalizedDomain("nome.ngrok-free.app") == "nome.ngrok-free.app")
+        for bad in ["", "localhost", "nome.ngrok-free.app/mcp", "a b.ngrok.app", "x.ngrok.app;rm", "1.2.3.4"] {
+            precondition(McpNgrok.normalizedDomain(bad) == nil, "domínio inválido aceito: \(bad)")
+        }
+        precondition(McpNgrok.isPlausibleToken("2abcDEF123_xyz456ghiJKL789mno"))
+        precondition(!McpNgrok.isPlausibleToken("curto") && !McpNgrok.isPlausibleToken("2abcDEF123 xyz456ghiJKL789mno"))
+        precondition(!McpNgrok.isPlausibleToken("2abcDEF123_xyz456ghiJKL789mno\nexport X=1"))
+        precondition(McpNgrok.event(in: #"{"lvl":"info","msg":"started tunnel","url":"https://n.ngrok-free.app"}"#) == .started)
+        let crit = #"{"lvl":"crit","msg":"command failed","err":"authentication failed: bad token.\nInstructions\r\n\r\nERR_NGROK_105\r\n"}"#
+        precondition(McpNgrok.event(in: crit) == .failed("ngrok: authentication failed: bad token. (ERR_NGROK_105)"))
+        precondition(McpNgrok.event(in: #"{"lvl":"eror","msg":"unable to check host info","err":"x"}"#) == nil, "erro não fatal é ignorado")
+        precondition(McpNgrok.event(in: "ERROR:  texto solto") == nil)
+
+        // token no Chaves (serviço de teste) e config sem segredo
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("pg-ngrok-\(UUID().uuidString)")
+        let suite = "pg-ngrok-check-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let ngrok = McpNgrok(
+            keychain: KeychainCredentialStore(service: "local.gabriel.pontograva.mcp.check", account: UUID().uuidString),
+            defaults: defaults,
+            applicationSupportURL: tmp
+        )
+        precondition(ngrok.token == nil && ngrok.url == nil)
+        defaults.set("https://fixo.ngrok-free.app/", forKey: McpNgrok.domainKey)
+        precondition(ngrok.url == "https://fixo.ngrok-free.app/mcp")
+        try? ngrok.saveToken("2abcDEF123_xyz456ghiJKL789mno")
+        precondition(ngrok.token == "2abcDEF123_xyz456ghiJKL789mno")
+        let config = (try? String(contentsOf: ngrok.writeConfig(), encoding: .utf8)) ?? ""
+        precondition(config.contains("web_addr: false") && !config.contains("2abcDEF"), "config desliga o painel e não leva o token")
+        ngrok.deleteToken()
+        precondition(ngrok.token == nil)
+        try? FileManager.default.removeItem(at: tmp)
+        defaults.removePersistentDomain(forName: suite)
     }
 }
