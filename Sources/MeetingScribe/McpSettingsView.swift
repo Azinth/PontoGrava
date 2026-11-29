@@ -233,18 +233,24 @@ private struct McpRemoteSection: View {
     @AppStorage("mcpHttpPort") private var port = 8443
     @AppStorage(McpHttpServer.autoStartKey) private var autoStart = false
     @AppStorage("mcpRemoteMode") private var modeRaw = McpHttpServer.Mode.tunnel.rawValue
+    @AppStorage(McpNgrok.domainKey) private var ngrokDomain = ""
+    @State private var tokenInput = ""
+    @State private var hasToken = false
     @State private var names: [String] = []
     @State private var host = ""
     @State private var message: String?
     @State private var confirmRegenerate = false
 
     private let tls = McpTls()
+    private let ngrok = McpNgrok()
 
     private var mode: McpHttpServer.Mode { McpHttpServer.Mode(rawValue: modeRaw) ?? .tunnel }
     private var isTunnel: Bool { mode == .tunnel }
     /// Endereço base do servidor (sem /mcp): URL pública do túnel ou host:porta da rede.
     private var url: String? {
-        isTunnel ? server.tunnelURL.map { "\($0)/mcp" } : (host.isEmpty ? nil : "https://\(host):\(port)/mcp")
+        isTunnel
+            ? McpNgrok.normalizedDomain(ngrokDomain).map { "https://\($0)/mcp" }
+            : (host.isEmpty ? nil : "https://\(host):\(port)/mcp")
     }
     private var canCopy: Bool { url != nil && (isTunnel || tls.exists) }
     private var isStale: Bool { !isTunnel && tls.exists && tls.isStale(currentNames: names) }
@@ -252,7 +258,7 @@ private struct McpRemoteSection: View {
     var body: some View {
         Section("Acesso remoto (HTTPS)") {
             Picker("Como o agente chega aqui", selection: $modeRaw) {
-                Text("Túnel público (Cloudflare)").tag(McpHttpServer.Mode.tunnel.rawValue)
+                Text("Túnel público (ngrok)").tag(McpHttpServer.Mode.tunnel.rawValue)
                 Text("Rede local ou VPN").tag(McpHttpServer.Mode.network.rawValue)
             }
             .pickerStyle(.segmented)
@@ -309,7 +315,7 @@ private struct McpRemoteSection: View {
             }
             .disabled(!canCopy)
 
-            Text("Se o servidor estava ligado quando você fechou o app, ele liga sozinho na próxima abertura; \(isTunnel ? "no túnel isso gera uma URL nova, então copie o prompt de novo. " : "")use Desligar para parar de ligar sozinho.")
+            Text("Se o servidor estava ligado quando você fechou o app, ele liga sozinho na próxima abertura, com o mesmo endereço. Use Desligar para parar de ligar sozinho.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
@@ -321,7 +327,10 @@ private struct McpRemoteSection: View {
                 Text(message).font(.caption).foregroundStyle(.secondary)
             }
         }
-        .onAppear { refreshNames() }
+        .onAppear {
+            refreshNames()
+            hasToken = ngrok.token != nil
+        }
         .confirmationDialog(
             "Regenerar o certificado?",
             isPresented: $confirmRegenerate,
@@ -336,18 +345,49 @@ private struct McpRemoteSection: View {
 
     @ViewBuilder
     private var tunnelDetails: some View {
-        if McpHttpServer.cloudflaredPath() == nil {
-            Label("Instale o cloudflared para usar o túnel: brew install cloudflared", systemImage: "arrow.down.circle")
+        if McpNgrok.executablePath() == nil {
+            Label("Instale o ngrok para usar o túnel: brew install --cask ngrok", systemImage: "arrow.down.circle")
                 .font(.caption)
                 .foregroundStyle(Color.orange)
                 .textSelection(.enabled)
         }
-        if let tunnel = server.tunnelURL {
-            LabeledContent("URL pública") {
-                Text(tunnel).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+
+        TextField("Domínio fixo do ngrok", text: $ngrokDomain, prompt: Text("nome.ngrok-free.app"))
+            .textFieldStyle(.roundedBorder)
+            .disabled(server.isActive)
+        if !ngrokDomain.isEmpty, McpNgrok.normalizedDomain(ngrokDomain) == nil {
+            Text("Domínio inválido. Use só o nome, ex.: nome.ngrok-free.app.")
+                .font(.caption)
+                .foregroundStyle(Color.red)
+        }
+
+        HStack {
+            if hasToken {
+                Label("Token do ngrok salvo no Chaves do macOS", systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(Color.green)
+                Spacer()
+                Button("Remover token", role: .destructive) {
+                    ngrok.deleteToken()
+                    hasToken = false
+                    message = "Token do ngrok removido."
+                }
+                .disabled(server.isActive)
+            } else {
+                SecureField("Authtoken do ngrok", text: $tokenInput)
+                    .textFieldStyle(.roundedBorder)
+                Button("Salvar token") { saveToken() }
+                    .disabled(tokenInput.isEmpty)
             }
         }
-        Text("Funciona de qualquer rede, sem VPN e sem abrir porta no roteador: o app liga um túnel de saída para a Cloudflare, que dá uma URL pública com certificado válido (o agente não instala certificado). A URL muda toda vez que você liga o servidor, então copie o prompt de novo. A Cloudflare termina o HTTPS, ou seja, o conteúdo que o agente lê passa pela infraestrutura dela. Qualquer pessoa na internet alcança a URL, mas sem a chave recebe 401, e há limite de tentativas por IP.")
+
+        if let url {
+            LabeledContent("URL fixa") {
+                Text(url).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+            }
+        }
+
+        Text("Funciona de qualquer rede, sem VPN e sem abrir porta no roteador, e a URL não muda: configure o agente uma vez. Na conta grátis do ngrok, copie o authtoken (Your Authtoken) e o domínio grátis (Domains) do painel em dashboard.ngrok.com. O ngrok termina o HTTPS, então o conteúdo que o agente lê passa pela infraestrutura dele, e o plano grátis tem limite de tráfego. Qualquer pessoa na internet alcança a URL, mas sem a chave recebe 401, e há limite de tentativas por IP.")
             .font(.caption)
             .foregroundStyle(.secondary)
     }
@@ -416,6 +456,17 @@ private struct McpRemoteSection: View {
             message = nil
             autoStart = true
             server.start(mode: mode, port: port, outputFolder: settings.outputFolderURL)
+        }
+    }
+
+    private func saveToken() {
+        do {
+            try ngrok.saveToken(tokenInput)
+            tokenInput = ""
+            hasToken = true
+            message = "Token do ngrok salvo."
+        } catch {
+            message = error.localizedDescription
         }
     }
 

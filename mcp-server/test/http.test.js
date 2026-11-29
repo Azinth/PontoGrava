@@ -181,11 +181,12 @@ test('throttle: após FAIL_LIMIT falhas o IP leva 429, até com a chave certa', 
   assert.equal(blocked.headers['retry-after'], '60');
 });
 
-test('trustProxy: o limite de falhas vale por IP do cabeçalho do túnel, não pelo loopback', async () => {
+test('trustProxy: o limite de falhas vale pelo IP que o túnel acrescenta no X-Forwarded-For', async () => {
   const s = await start({ trustProxy: true });
-  const as = (ip, extra = {}) => good({ 'CF-Connecting-IP': ip, ...extra });
+  const as = (xff, extra = {}) => good({ 'X-Forwarded-For': xff, ...extra });
+  // o atacante varia o começo do cabeçalho, mas o túnel acrescenta o IP real no fim
   for (let i = 0; i < FAIL_LIMIT; i++) {
-    await request(s, { headers: as('203.0.113.9', { Authorization: 'Bearer errada' }), body: rpc('tools/list') });
+    await request(s, { headers: as(`10.0.0.${i}, 203.0.113.9`, { Authorization: 'Bearer errada' }), body: rpc('tools/list') });
   }
   assert.equal((await request(s, { headers: as('203.0.113.9'), body: rpc('tools/list') })).status, 429);
   assert.equal((await request(s, { headers: as('198.51.100.7'), body: rpc('tools/list') })).status, 200);
@@ -193,12 +194,12 @@ test('trustProxy: o limite de falhas vale por IP do cabeçalho do túnel, não p
   assert.equal((await request(s, { headers: as('nao-e-ip'), body: rpc('tools/list') })).status, 200);
 });
 
-test('sem trustProxy o cabeçalho CF-Connecting-IP é ignorado', async () => {
+test('sem trustProxy o X-Forwarded-For é ignorado', async () => {
   const s = await start();
   for (let i = 0; i < FAIL_LIMIT; i++) {
-    await request(s, { headers: good({ 'CF-Connecting-IP': `203.0.113.${i}`, Authorization: 'Bearer errada' }), body: rpc('tools/list') });
+    await request(s, { headers: good({ 'X-Forwarded-For': `203.0.113.${i}`, Authorization: 'Bearer errada' }), body: rpc('tools/list') });
   }
-  assert.equal((await request(s, { headers: good({ 'CF-Connecting-IP': '198.51.100.7' }), body: rpc('tools/list') })).status, 429);
+  assert.equal((await request(s, { headers: good({ 'X-Forwarded-For': '198.51.100.7' }), body: rpc('tools/list') })).status, 429);
 });
 
 test('TLS: handshake com o certificado, recusa sem confiar nele e recusa HTTP puro', { skip: !hasOpenssl }, async () => {

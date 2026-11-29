@@ -61,9 +61,10 @@ export function createHttpServer(config, { tls, allowedOrigins = [], trustProxy 
   };
 
   async function handle(req, res) {
-    // Atrás do túnel (cloudflared em loopback) todo pedido chega de 127.0.0.1: o IP real vem do
-    // cabeçalho dele, senão um atacante esgotaria o limite de falhas do agente legítimo.
-    const forwarded = trustProxy ? req.headers['cf-connecting-ip'] : undefined;
+    // Atrás do túnel (ngrok em loopback) todo pedido chega de 127.0.0.1: o IP real vem do
+    // X-Forwarded-For, senão um atacante esgotaria o limite de falhas do agente legítimo.
+    // Só o ÚLTIMO item vale: é o que o túnel acrescenta; os anteriores o cliente pode forjar.
+    const forwarded = trustProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',').pop().trim() : undefined;
     const ip = (isIP(forwarded) ? forwarded : req.socket.remoteAddress) ?? 'desconhecido';
     if (throttled(ip)) return reply(res, 429, 'Muitas tentativas inválidas. Aguarde um minuto.', { 'Retry-After': '60' });
 
