@@ -3,6 +3,7 @@
 outputs/
 work/
 DiscordBot/node_modules/
+mcp-server/node_modules/
 
 # Private local meeting data
 audio.wav
