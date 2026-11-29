@@ -327,6 +327,12 @@ modos:
   modo).
 - **Rede local ou VPN**: HTTPS direto com certificado autoassinado, descrito abaixo.
 
+O acesso remoto não substitui o local: um agente neste Mac (stdio) e um agente na nuvem (túnel)
+podem usar o PontoGrava ao mesmo tempo, com a mesma chave. O stdio não abre porta, então não
+disputa nada com o servidor remoto. Como o servidor remoto exige o app aberto, nesse período as
+ferramentas de escrita do stdio ficam bloqueadas (elas só rodam com o app fechado); a leitura
+funciona normalmente nos dois.
+
 No modo rede:
 
 1. Gere a chave, escolha a porta (padrão 8443) e o endereço (nome `.local` ou IP) e clique
