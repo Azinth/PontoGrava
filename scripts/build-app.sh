@@ -26,6 +26,8 @@ done
 cd "$ROOT"
 cd "$ROOT/DiscordBot"
 npm ci --omit=dev
+cd "$ROOT/mcp-server"
+npm ci --omit=dev
 cd "$ROOT"
 swift build -c "$CONFIGURATION"
 BIN_PATH="$(swift build -c "$CONFIGURATION" --show-bin-path)"
@@ -40,6 +42,10 @@ cp "$ROOT/DiscordBot/index.js" "$ROOT/DiscordBot/audio.js" \
   "$ROOT/DiscordBot/package-lock.json" \
   "$APP/Contents/Resources/DiscordBot/"
 cp -R "$ROOT/DiscordBot/node_modules" "$APP/Contents/Resources/DiscordBot/"
+mkdir -p "$APP/Contents/Resources/mcp-server"
+cp -R "$ROOT/mcp-server/src" "$ROOT/mcp-server/package.json" \
+  "$ROOT/mcp-server/package-lock.json" "$ROOT/mcp-server/node_modules" \
+  "$APP/Contents/Resources/mcp-server/"
 chmod +x "$APP/Contents/MacOS/PontoGrava"
 
 ICONSET="$ROOT/work/PontoGrava.iconset"

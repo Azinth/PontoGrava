@@ -25,6 +25,9 @@ struct AppSettingsView: View {
             DiscordSettingsPane()
                 .tabItem { Label("Discord", systemImage: "bubble.left.and.bubble.right") }
 
+            McpSettingsPane()
+                .tabItem { Label("MCP", systemImage: "key") }
+
             CleanupSettingsPane()
                 .tabItem { Label("Limpeza", systemImage: "trash") }
         }

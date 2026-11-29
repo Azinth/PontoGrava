@@ -26,7 +26,10 @@ struct PontoGravaApp: App {
             ContentView()
                 .environmentObject(model)
                 .environmentObject(model.settings)
-                .task { await model.initialize() }
+                .task {
+                    await model.initialize()
+                    McpHttpServer.shared.autoStartIfEnabled(outputFolder: model.settings.outputFolderURL)
+                }
                 .onOpenURL { model.handleDeepLink($0) }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     Task { await model.refreshNotificationPermission() }

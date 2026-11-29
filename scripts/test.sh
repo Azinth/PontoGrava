@@ -122,6 +122,18 @@ export DEVELOPER_DIR="/Library/Developer/CommandLineTools"
 
 /usr/bin/xcrun swiftc \
   -parse-as-library \
+  "$ROOT/Sources/MeetingScribe/CredentialStore.swift" \
+  "$ROOT/Sources/MeetingScribe/McpAccess.swift" \
+  "$ROOT/Sources/MeetingScribe/McpHttpServer.swift" \
+  "$ROOT/Sources/MeetingScribe/McpTls.swift" \
+  "$ROOT/Tests/McpAccessCheck.swift" \
+  -framework Security \
+  -o "$ROOT/work/tests/McpAccessCheck"
+
+"$ROOT/work/tests/McpAccessCheck"
+
+/usr/bin/xcrun swiftc \
+  -parse-as-library \
   "$ROOT/Sources/MeetingScribe/InterfaceStyle.swift" \
   "$ROOT/Sources/MeetingScribe/MeetingDocumentView.swift" \
   "$ROOT/Tests/InterfaceChecks.swift" \

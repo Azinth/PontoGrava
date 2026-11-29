@@ -5,6 +5,7 @@
 - Run the relevant checks locally after every change.
 - For Swift or app changes, run `./scripts/test.sh` and `swift build`.
 - For Discord helper changes, also run `npm test --prefix DiscordBot`.
+- For MCP server changes, run `npm test --prefix mcp-server`. Tests must use temporary fixtures, never the real meeting folder or `historico.json`.
 - For documentation-only changes, run `git diff --check` and validate any changed links or commands.
 - Do not claim that a change was validated when a required local check failed or could not run; report the limitation instead.
 
